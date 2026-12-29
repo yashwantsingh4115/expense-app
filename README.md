@@ -6,6 +6,12 @@ A lightweight, native expense tracker that opens from any screen with one shortc
 
 Requires macOS 13 or later.
 
+## 📸 Screenshots
+
+![Home screen](screenshots/home.png)
+
+![Add a new entry](screenshots/add-entry.png)
+
 ## ✨ Features
 
 - **Instant access:** open or hide the app with a global shortcut
