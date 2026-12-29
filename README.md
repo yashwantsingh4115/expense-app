@@ -6,6 +6,12 @@ A lightweight, native expense tracker that opens from any screen with one shortc
 
 Requires macOS 13 or later.
 
+`Swift` · `SwiftUI` · `macOS` · `Bash` · `GitHub Releases`
+
+## 🎯 Why I built it
+
+Logging a small expense should take seconds. This app is one shortcut away from any screen, keeps data on the user's own Mac and needs no account.
+
 ## ✨ Features
 
 - **Instant access:** open or hide the app with a global shortcut
@@ -38,6 +44,23 @@ This app is not yet notarized by Apple, so macOS may warn you the first time.
 3. Scroll down and click **Open Anyway**.
 
 Only do this if you downloaded the app from this repository.
+
+## 🛠️ Under the hood
+
+| Area | Approach |
+|---|---|
+| UI | Native SwiftUI interface with a dark, sidebar-based layout |
+| Access | Global keyboard shortcut and menu bar icon |
+| Storage | Local files on the user's Mac, with no database server |
+| Distribution | DMG with a custom animated installer, published through GitHub Releases |
+| Updates | Signed updates, so the app only installs releases signed with the developer's key |
+| Licensing | Offline license keys tied to the user's email |
+
+## 🗺️ Roadmap
+
+- [ ] Apple notarization
+- [ ] Support and testing on more Macs
+- [ ] Screenshots and a demo video
 
 ## 🔒 Your data
 
