@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Expense Tracker</title>
+<meta name="claude:search" content="A personal expense tracker with sheets, income and expense entries, categories, reports, budgets, trash and CSV import and export. Dark sidebar layout.">
+<style>
+:root{--bg:#1e1e1e;--side:#262624;--card:#2b2b29;--fg:#eee;--mut:#999;--acc:#7277f5;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);color-scheme:dark}
+:root[data-l="1"]{--bg:#fff;--side:#f1f1f3;--card:#ececef;--fg:#111;--mut:#666;color-scheme:light}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px system-ui,sans-serif;display:flex}
+aside{width:230px;background:var(--side);padding:12px;display:flex;flex-direction:column;gap:6px;overflow:auto}
+main{flex:1;padding:14px;overflow:auto;min-width:0}
+button,input,select{font:inherit;color:inherit;border:0;background:var(--card);border-radius:20px;padding:9px 14px}
+button{cursor:pointer}.on{background:var(--acc);color:#fff}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.sp{flex:1}
+.card{background:var(--card);border-radius:14px;padding:14px;margin:10px 0}
+.card input,.card select{background:var(--bg)}
+.acc{padding:8px 10px;border-radius:10px;cursor:pointer}.acc.on{background:#7277f555;color:var(--fg)}
+.mut{color:var(--mut)}.big{font-size:32px;font-weight:700}
+.day{color:var(--acc);font-weight:700;font-size:18px;display:flex;justify-content:space-between;margin:16px 0 4px}
+.tx{display:flex;gap:12px;align-items:center;padding:10px 4px;border-bottom:1px solid var(--card);cursor:pointer}
+.ic{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:none}
+dialog{background:var(--bg);color:var(--fg);border:1px solid #555;border-radius:18px;width:min(460px,94vw);max-height:90%;padding:16px}
+dialog::backdrop{background:#0009}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0}
+.bar{height:8px;border-radius:8px;background:var(--acc)}
+@media(max-width:700px){aside{position:fixed;inset:0 auto 0 0;z-index:2}.hide{display:none}}
+aside.off{display:none}
+</style></head><body>
+<aside id="side"></aside><main id="main"></main><dialog id="dlg"></dialog>
+<div id="login" style="position:fixed;inset:0;z-index:5;background:var(--bg);display:grid;place-content:center;gap:14px;text-align:center"><h1>Expense Tracker</h1><button class="on" id="google">Sign in with Google</button><p id="msg" class="mut"></p></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Put your Supabase project values here (the anon / publishable key only, never service_role)
+const SUPABASE_URL='https://zxdrmqbvvhirhcqndhsx.supabase.co', SUPABASE_KEY='sb_publishable_O6WPJrKqyEUs8gfKJ1-opw_twtFpOyT';
+let sb=null, uid=null, timer=null;
+const $=q=>document.querySelector(q), dlg=$('#dlg');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const CATS={'No Category':['☰','#888'],'Opening Balance':['🎁','#e5534b'],'From Family':['🏠','#3b8eea'],'Earnings':['💳','#6c70f0'],'Recharge & Bills':['📱','#0a7d2c'],'Food & Snacks':['🍿','#c00'],'Travel / Commute':['🚗','#5b1d8c'],'Shopping & Outing':['🛍️','#111'],'Returned':['💵','#6a9a10'],'Fitness & Grooming':['💪','#888'],'Salary':['💵','#3ab'],'Pocket Money':['👛','#888']};
+let D={tx:[],acc:['Cash + Bank'],pin:['Cash + Bank'],cats:[],trash:[],cur:'INR',light:0,budget:{}};
+const BLANK=JSON.stringify(D);
+let V={acc:D.acc[0],q:'',type:'All',period:'As of Today',desc:true,side:innerWidth>700}, dl=null;
+window.claude?.use('downloads').then(x=>dl=x);
+const save=()=>{if(!uid)return;try{localStorage.setItem('et:'+uid,JSON.stringify(D));localStorage.setItem('dirty:'+uid,'1')}catch(e){}clearTimeout(timer);timer=setTimeout(push,600)};
+async function push(){const sent=JSON.stringify(D);const{error}=await sb.from('expense_data').upsert({user_id:uid,data:JSON.parse(sent),updated_at:new Date().toISOString()});
+if(error)alertBox('Not synced yet. It is saved in this browser.');else if(sent===JSON.stringify(D))localStorage.removeItem('dirty:'+uid)}
+const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:D.cur}).format(n);
+const pad=n=>String(n).padStart(2,'0'), day=(d=new Date())=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const cats=()=>[...new Set([...Object.keys(CATS),...D.cats,...D.tx.map(t=>t.category)])];
+const icon=c=>{const [i,col]=CATS[c]||['☰','#888'];return `<span class="ic" style="background:${col}">${i}</span>`};
+const sum=a=>a.reduce((s,t)=>s+t.amount,0);
+function inPeriod(a){const t=day(),n=new Date(),lm=day(new Date(n.getFullYear(),n.getMonth()-1,1)).slice(0,7),w=day(new Date(n.getFullYear(),n.getMonth(),n.getDate()-(n.getDay()+6)%7));
+return D.tx.filter(x=>{if(x.account!==a)return false;const d=x.date.slice(0,10);return{'Today':d===t,'This Week':d>=w&&d<=t,'This Month':d.startsWith(t.slice(0,7)),'Last Month':d.startsWith(lm),'All Time':true}[V.period]??d<=t})}
+const opts=(l,s)=>l.map(x=>`<option ${x===s?'selected':''}>${esc(x)}</option>`).join('');
+function show(html){dlg.innerHTML=html;if(!dlg.open)dlg.showModal()}
+const head=t=>`<div class="row"><button data-a="close">✕</button><b class="sp">${t}</b></div>`;
+function alertBox(m){show(head('Notice')+`<p>${esc(m)}</p>`)}
+function ask(title,val,done){show(head(esc(title))+`<div class="card"><input id="ask" value="${esc(val)}" style="width:100%"></div><button class="on" id="ok">OK</button>`);$('#ok').onclick=()=>{const v=$('#ask').value.trim();dlg.close();if(v)done(v);save();render()}}
+function render(){
+document.documentElement.dataset.l=D.light;
+const list=inPeriod(V.acc), shown=list.filter(t=>(V.type==='All'||(V.type==='Income')===(t.amount>0))&&(t.category+' '+t.note+' '+t.merchant).toLowerCase().includes(V.q.toLowerCase()));
+const acc=a=>`<div class="acc ${a===V.acc?'on':''}" data-a="acc" data-v="${esc(a)}"><div class="row"><b class="sp">${esc(a)}</b>${D.tx.filter(t=>t.account===a).length}</div><div>${money(sum(inPeriod(a)))}</div></div>`;
+$('#side').className=V.side?'':'off';
+$('#side').innerHTML=`<span class="mut">Pinned</span>${D.acc.filter(a=>D.pin.includes(a)).map(acc).join('')}<span class="mut">Accounts</span>${D.acc.filter(a=>!D.pin.includes(a)).map(acc).join('')}<span class="sp"></span><button data-a="menu">⋯</button>`;
+const days=[...new Set(shown.map(t=>t.date.slice(0,10)))].sort();if(V.desc)days.reverse();
+const spent=-sum(D.tx.filter(t=>t.account===V.acc&&t.amount<0&&t.date.startsWith(day().slice(0,7)))), b=D.budget[V.acc];
+const f=document.activeElement?.id==='q';
+$('#main').innerHTML=`<div class="row"><button data-a="side">◧</button><span class="sp"></span><button data-a="report">📊</button><select id="type">${opts(['All','Income','Expense'],V.type)}</select><button data-a="add">＋</button><input id="q" placeholder="Search" value="${esc(V.q)}"></div>
+<div class="card"><div class="row"><b>${esc(D.cur)}</b><span class="sp"></span><select id="period">${opts(['As of Today','Today','This Week','This Month','Last Month','All Time'],V.period)}</select></div><div class="big">${money(sum(list))}</div>
+<div class="row"><div class="sp"><span class="mut">EXPENSE</span><br><b>${money(sum(list.filter(t=>t.amount<0)))}</b></div><div class="sp"><span class="mut">INCOME</span><br><b>${money(sum(list.filter(t=>t.amount>0)))}</b></div></div>${b?`<p class="${spent>b?'':'mut'}">Budget this month: ${money(spent)} of ${money(b)}${spent>b?' ⚠️ over budget':''}</p>`:''}</div>
+<button class="on" data-a="sort">${V.period} ${shown.length} ${V.desc?'↓':'↑'}</button>`+days.map(d=>{const x=shown.filter(t=>t.date.startsWith(d)).sort((p,q)=>V.desc?q.date.localeCompare(p.date):p.date.localeCompare(q.date));
+return `<div class="day"><span>${new Date(d+'T00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short'})} <small class="mut">${d===day()?'Today':''}</small></span><span>${money(sum(x))}</span></div>`+x.map(t=>`<div class="tx" data-a="edit" data-v="${D.tx.indexOf(t)}">${icon(t.category)}<div class="sp">${esc(t.category)}<div class="mut">${esc([t.merchant,t.note,t.pending?'Pending':''].filter(Boolean).join(' · '))}</div></div><b style="color:${t.amount>0?'#3c6':'inherit'}">${t.amount>0?'+':''}${money(t.amount)}</b></div>`).join('')}).join('');
+if(f){const q=$('#q');q.focus();q.setSelectionRange(q.value.length,q.value.length)}}
+function form(i){const t=D.tx[i]||{amount:-0,category:'No Category',account:V.acc,date:day()+' '+new Date().toTimeString().slice(0,5),note:'',merchant:''};
+show(head(i<0?'New entry':'Edit entry')+`<div class="card"><label>Type<select id="k">${opts(['Expense','Income'],t.amount>0?'Income':'Expense')}</select></label><label>Amount<input id="am" type="number" step="0.01" min="0" value="${Math.abs(t.amount)||''}"></label><label>Notes<input id="no" value="${esc(t.note)}"></label></div>
+<div class="card"><label>Merchant<input id="me" value="${esc(t.merchant)}"></label><label>Category<select id="ca">${opts(cats(),t.category)}</select></label><label>Sheet<select id="sh">${opts(D.acc,t.account)}</select></label><label>Date<input id="dt" type="datetime-local" value="${t.date.replace(' ','T')}"></label><label>Pending<input id="pe" type="checkbox" ${t.pending?'checked':''}></label></div>
+<div class="row"><button class="on" id="ok">✓ Save</button>${i<0?'':`<button id="del">Delete</button>`}<span id="er"></span></div>`);
+$('#ok').onclick=()=>{const a=parseFloat($('#am').value);if(!(a>0&&isFinite(a))||!$('#dt').value){$('#er').textContent='Enter a valid amount and date';return}
+const n={account:$('#sh').value,date:$('#dt').value.replace('T',' '),category:$('#ca').value,amount:$('#k').value==='Income'?a:-a,note:$('#no').value,merchant:$('#me').value,pending:$('#pe').checked};
+i<0?D.tx.push(n):D.tx[i]=n;save();dlg.close();render()};
+if(i>=0)$('#del').onclick=()=>{D.trash.push(...D.tx.splice(i,1));save();dlg.close();render()}}
+const menu=()=>show(head('Menu')+['signout:Sign Out','sheet:New Sheet','rename:Rename Sheet','pin:Pin / Unpin Sheet','budget:Set Budget','cats:Categories','trash:Trash','export:Export to Excel (CSV)','import:Import CSV','theme:Light / Dark','currency:Currency'].map(x=>{const[a,l]=x.split(':');return `<p><button data-a="${a}" style="width:100%">${l}</button></p>`}).join(''));
+const q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+const csv=()=>'\ufeffAccount,Date,Category,Amount,Note,Merchant,Pending\n'+D.tx.map(t=>[q(t.account),t.date,q(t.category),t.amount,q(t.note),q(t.merchant),!!t.pending].join(',')).join('\n');
+async function exportCSV(){const filename='expenses.csv',data=csv();try{if(dl)await dl.save({filename,data});else if(!window.claude){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'text/csv'}));a.download=filename;a.click()}else alertBox('Download is not available in this view.')}catch(e){alertBox('The file was not saved.')}}
+function importCSV(){const f=document.createElement('input');f.type='file';f.accept='.csv';f.onchange=async()=>{if(!f.files[0])return;const text=(await f.files[0].text()).replace(/^\ufeff/,'');
+const key=t=>[t.account,t.date,t.category,t.amount,t.note].join('|'),seen=new Set(D.tx.map(key));let n=0;
+for(const line of text.split(/\r?\n/).slice(1)){const p=[...line.matchAll(/(?:^|,)("(?:[^"]|"")*"|[^,]*)/g)].map(m=>m[1].startsWith('"')?m[1].slice(1,-1).replace(/""/g,'"'):m[1]);
+const t={account:p[0],date:p[1],category:p[2],amount:parseFloat(p[3]),note:p[4]||'',merchant:p[5]||'',pending:p[6]==='true'};
+if(!t.account||!isFinite(t.amount)||!/^\d{4}-\d\d-\d\d( \d\d:\d\d)?$/.test(t.date)||seen.has(key(t)))continue;
+seen.add(key(t));if(!D.acc.includes(t.account))D.acc.push(t.account);D.tx.push(t);n++}
+save();render();alertBox(n+' entries imported')};f.click()}
+const acts={signout:async()=>{await sb.auth.signOut();location.reload()},close:()=>dlg.close(),add:()=>form(-1),edit:v=>form(+v),acc:v=>{V.acc=v;if(innerWidth<=700)V.side=false},side:()=>V.side=!V.side,sort:()=>V.desc=!V.desc,menu,
+sheet:()=>ask('New sheet name','',v=>{if(!D.acc.includes(v))D.acc.push(v);V.acc=v}),
+rename:()=>ask('Rename sheet',V.acc,v=>{if(D.acc.includes(v))return;const o=V.acc,r=a=>a===o?v:a;D.acc=D.acc.map(r);D.pin=D.pin.map(r);D.tx.forEach(t=>t.account=r(t.account));D.budget[v]=D.budget[o];V.acc=v}),
+pin:()=>{D.pin=D.pin.includes(V.acc)?D.pin.filter(a=>a!==V.acc):[...D.pin,V.acc];save();dlg.close()},
+budget:()=>ask('Monthly budget (0 to remove)',D.budget[V.acc]||'',v=>D.budget[V.acc]=Math.max(0,+v||0)),
+currency:()=>ask('Currency code (symbol only, no conversion)',D.cur,v=>{try{new Intl.NumberFormat('en',{style:'currency',currency:v});D.cur=v.toUpperCase()}catch(e){}}),
+theme:()=>{D.light=D.light?0:1;save();dlg.close()},export:exportCSV,import:importCSV,
+newcat:()=>ask('New category','',v=>{if(!cats().includes(v))D.cats.push(v)}),
+cats:()=>show(head('Categories')+'<p><button data-a="newcat">＋ New Category</button></p>'+cats().map(c=>`<div class="tx">${icon(c)}<span class="sp">${esc(c)}</span>${D.tx.filter(t=>t.category===c).length}</div>`).join('')),
+trash:()=>show(head('Trash')+(D.trash.map((t,i)=>`<div class="tx"><span class="sp">${esc(t.category)} · ${money(t.amount)}</span><button data-a="restore" data-v="${i}">Restore</button></div>`).join('')||'<p class="mut">Trash is empty</p>')),
+restore:v=>{const [t]=D.trash.splice(+v,1);if(!D.acc.includes(t.account))D.acc.push(t.account);D.tx.push(t);save();acts.trash()},
+report:()=>{const m={};inPeriod(V.acc).filter(t=>t.amount<0).forEach(t=>m[t.category]=(m[t.category]||0)-t.amount);const a=Object.entries(m).sort((x,y)=>y[1]-x[1]);
+show(head('Spending · '+V.period)+(a.map(([c,n])=>`<div class="card"><div class="row"><span class="sp">${esc(c)}</span>${money(n)}</div><div class="bar" style="width:${n/a[0][1]*100}%"></div></div>`).join('')||'<p class="mut">No expenses in this period</p>'))}};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;acts[b.dataset.a](b.dataset.v);render()});
+document.addEventListener('input',e=>{const id=e.target.id;if(['q','type','period'].includes(id)){V[id]=e.target.value;render()}});
+async function start(user){
+if(uid)return;
+let local=null;try{local=JSON.parse(localStorage.getItem('et:'+user.id))}catch(e){}
+const dirty=localStorage.getItem('dirty:'+user.id);
+const{data,error}=await sb.from('expense_data').select('data').eq('user_id',user.id).maybeSingle();
+if(error&&!local){$('#msg').textContent='Could not load your data: '+error.message;return}
+uid=user.id;D=Object.assign(JSON.parse(BLANK),(dirty&&local)||data?.data||local||{});V.acc=D.acc[0];
+$('#login').style.display='none';render();if(dirty&&local)push()}
+if(!SUPABASE_URL||!SUPABASE_KEY||!window.supabase)$('#msg').textContent='Add your Supabase URL and key in index.html';
+else{sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+$('#google').onclick=()=>sb.auth.signInWithOAuth({provider:'google',options:{redirectTo:location.origin+location.pathname}});
+sb.auth.onAuthStateChange((e,session)=>{if(session)setTimeout(()=>start(session.user),0)})}
+</script></body></html>
